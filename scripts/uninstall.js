@@ -21,6 +21,26 @@ function removeIfExists(filePath, label) {
 }
 
 removeIfExists(path.join(getClaudeDir(), '.ponytail-active'), 'mode flag');
+
+// The same flag, one per session, since the mode became session-scoped. Only
+// ponytail's own file is taken from each session directory — that directory is
+// shared with anything else keying state the same way — and rmdir declines to
+// take one that still holds something.
+const modesDir = path.join(getClaudeDir(), 'modes');
+let sessionDirs = [];
+try {
+  sessionDirs = fs.readdirSync(modesDir, { withFileTypes: true });
+} catch (e) {
+  if (e.code !== 'ENOENT') throw e;
+}
+for (const entry of sessionDirs) {
+  if (!entry.isDirectory()) continue;
+  const dir = path.join(modesDir, entry.name);
+  removeIfExists(path.join(dir, 'ponytail'), 'session mode flag');
+  try { fs.rmdirSync(dir); } catch (e) { /* still holds another plugin's flag */ }
+}
+try { fs.rmdirSync(modesDir); } catch (e) { /* not ours alone to remove */ }
+
 removeIfExists(getConfigPath(), 'config file');
 
 const settingsPath = path.join(getClaudeDir(), 'settings.json');
