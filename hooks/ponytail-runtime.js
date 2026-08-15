@@ -28,23 +28,112 @@ if (isCodex) stateDir = process.env.PLUGIN_DATA;
 if (isCopilot) stateDir = process.env.COPILOT_PLUGIN_DATA || getClaudeDir();
 if (isQoder) stateDir = path.join(os.homedir(), '.qoder');
 
-const statePath = path.join(stateDir, STATE_FILE);
+const MODES_DIR = 'modes';
+const legacyPath = path.join(stateDir, STATE_FILE);
 
+// The mode belongs to one session, not to the machine. A single global flag meant
+// opening a second window rewrote the first window's level -- and every SessionStart
+// rewrote it back to the configured default -- so the statusline badge and the
+// per-turn reinforcement both tracked whichever session moved last rather than the
+// one you were looking at.
+//
+// Set by the hooks from the session_id Claude Code puts on every payload. Left null
+// when no id arrives, which keeps the old global path and so the old behaviour.
+let sessionId = null;
+
+// A session id lands in a filesystem path, so it is checked before it gets there
+// rather than trusted for having come from the harness.
+function useSession(id) {
+  sessionId = (typeof id === 'string' && /^[0-9a-fA-F][0-9a-fA-F-]{7,63}$/.test(id)) ? id : null;
+}
+
+// session_id is on every hook payload. transcript_path is named after it, so it is
+// a free fallback for any harness that sends one without the other.
+function sessionIdFrom(data) {
+  if (!data) return null;
+  if (typeof data.session_id === 'string' && data.session_id) return data.session_id;
+  if (typeof data.transcript_path === 'string' && data.transcript_path) {
+    return path.basename(data.transcript_path).replace(/\.jsonl$/i, '');
+  }
+  return null;
+}
+
+function statePath() {
+  return sessionId ? path.join(stateDir, MODES_DIR, sessionId, 'ponytail') : legacyPath;
+}
+
+// Atomic and symlink-refusing. The flag sits in a user-writable directory, so
+// writing through a symlink would turn every mode switch into a clobber of whatever
+// it points at; and a statusline reads this file on every render, so a plain
+// write leaves a window where it can be read half-written.
 function setMode(mode) {
-  fs.mkdirSync(path.dirname(statePath), { recursive: true });
-  fs.writeFileSync(statePath, mode);
+  const target = statePath();
+  const dir = path.dirname(target);
+  fs.mkdirSync(dir, { recursive: true });
+  try {
+    if (fs.lstatSync(target).isSymbolicLink()) return;
+  } catch (e) {
+    if (e.code !== 'ENOENT') return;
+  }
+  const tmp = path.join(dir, `.ponytail-active.${process.pid}.tmp`);
+  const O_NOFOLLOW = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
+  let fd;
+  try {
+    fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | O_NOFOLLOW, 0o600);
+    fs.writeSync(fd, String(mode));
+    fs.closeSync(fd);
+    fd = undefined;
+    fs.renameSync(tmp, target);
+  } finally {
+    if (fd !== undefined) { try { fs.closeSync(fd); } catch (e) {} }
+    // The temp name is per-pid and opened with O_TRUNC, so a failed rename leaves
+    // at most one stale file that the next write reuses -- but clear it anyway
+    // rather than leaving litter in the user's config directory.
+    try { fs.unlinkSync(tmp); } catch (e) {}
+  }
+  // Once this session owns a flag, the global one is stale. Leaving it behind would
+  // keep a badge lit for a session that has since turned ponytail off, because a
+  // statusline that finds no session flag falls back to exactly that file.
+  if (sessionId) { try { fs.unlinkSync(legacyPath); } catch (e) {} }
 }
 
 function clearMode() {
-  try { fs.unlinkSync(statePath); } catch (e) {}
+  try { fs.unlinkSync(statePath()); } catch (e) {}
+  if (sessionId) { try { fs.unlinkSync(legacyPath); } catch (e) {} }
 }
 
 // Live mode written by activate/mode-tracker. Absent flag = ponytail off.
+//
+// No fall back to the global flag when a session flag is missing: that would report
+// another session's level as this one's, which is the confusion the session-scoped
+// layout exists to end. Missing simply means off, and the caller defaults.
 function readMode() {
   try {
-    return fs.readFileSync(statePath, 'utf8').trim() || null;
+    return fs.readFileSync(statePath(), 'utf8').trim() || null;
   } catch (e) {
     return null;
+  }
+}
+
+// One directory per session accumulates forever otherwise. Swept on session start;
+// the current session's own directory is never a candidate, since it was just
+// written and so cannot be older than the cutoff.
+function pruneSessions(maxAgeMs = 7 * 24 * 60 * 60 * 1000) {
+  const root = path.join(stateDir, MODES_DIR);
+  let entries;
+  try {
+    entries = fs.readdirSync(root, { withFileTypes: true });
+  } catch (e) {
+    return;
+  }
+  const cutoff = Date.now() - maxAgeMs;
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name === sessionId) continue;
+    const dir = path.join(root, entry.name);
+    try {
+      if (fs.statSync(dir).mtimeMs >= cutoff) continue;
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch (e) { /* best-effort */ }
   }
 }
 
@@ -94,7 +183,10 @@ module.exports = {
   isCodex,
   isCopilot,
   isQoder,
+  pruneSessions,
   readMode,
+  sessionIdFrom,
   setMode,
+  useSession,
   writeHookOutput,
 };

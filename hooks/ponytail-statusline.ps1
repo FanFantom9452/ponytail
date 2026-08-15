@@ -1,6 +1,20 @@
 # CLAUDE_CONFIG_DIR overrides ~/.claude, matching where the hooks write the flag (issue #34)
 $ClaudeDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME ".claude" }
+
+# The hooks scope the flag to one session, so this has to know which session it is
+# rendering for, or every window would show whichever one switched mode last.
+# Claude Code hands the statusline payload on stdin; session_id comes out with a
+# regex rather than ConvertFrom-Json, which keeps this a two-line addition.
+$Payload = ""
+try { $Payload = [Console]::In.ReadToEnd() } catch { }
+
+# The global flag is the fallback, not the default: it is what a not-yet-upgraded
+# install still has, and setMode deletes it as soon as a session flag is written.
 $Flag = Join-Path $ClaudeDir ".ponytail-active"
+if ($Payload -match '"session_id"\s*:\s*"([0-9a-fA-F-]{8,64})"') {
+    $Scoped = Join-Path (Join-Path (Join-Path $ClaudeDir "modes") $Matches[1]) "ponytail"
+    if (Test-Path $Scoped) { $Flag = $Scoped }
+}
 if (-not (Test-Path $Flag)) {
     exit 0
 }

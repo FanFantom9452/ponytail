@@ -3,7 +3,15 @@
 // Inspects user input for /ponytail commands and writes mode to flag file
 
 const { getDefaultMode, isDeactivationCommand, writeDefaultMode } = require('./ponytail-config');
-const { clearMode, isQoder, readMode, setMode, writeHookOutput } = require('./ponytail-runtime');
+const {
+  clearMode,
+  isQoder,
+  readMode,
+  sessionIdFrom,
+  setMode,
+  useSession,
+  writeHookOutput,
+} = require('./ponytail-runtime');
 const { getPonytailInstructions } = require('./ponytail-instructions');
 
 let input = '';
@@ -15,6 +23,10 @@ function finish() {
   try {
     // Strip UTF-8 BOM some shells prepend when piping (breaks JSON.parse)
     const data = JSON.parse(input.replace(/^\uFEFF/, ''));
+    // Scope every read and write below to this session. Before any flag access:
+    // without it they would fall through to the global path and a mode switch in
+    // one window would follow the user into all the others.
+    useSession(sessionIdFrom(data));
     const prompt = (data.prompt || '').trim().toLowerCase();
 
     // Match /ponytail commands

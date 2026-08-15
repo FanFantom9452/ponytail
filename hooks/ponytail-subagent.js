@@ -11,16 +11,9 @@
 // "^general$" is exact. Unset means inject into every subagent, as before.
 
 const { getPonytailInstructions } = require('./ponytail-instructions');
-const { readMode, writeHookOutput } = require('./ponytail-runtime');
+const { readMode, sessionIdFrom, useSession, writeHookOutput } = require('./ponytail-runtime');
 
-const mode = readMode();
-
-// Absent flag or off → ponytail isn't active; inject nothing.
-if (!mode || mode === 'off') {
-  process.exit(0);
-}
-
-function inject() {
+function inject(mode) {
   try {
     writeHookOutput('SubagentStart', mode, getPonytailInstructions(mode));
   } catch (e) {
@@ -42,14 +35,13 @@ try {
 // the PowerShell `if {}` wrapper can swallow the piped JSON so stdin 'end' never
 // fires (#443); the default path must not wait on stdin or it would stall every
 // subagent spawn.
-if (!matcherRe) {
-  inject();
-  process.exit(0);
-}
-
-// Matcher set → read agent_type from stdin and skip only on a definite
-// mismatch. Missing/unparseable agent_type, a stdin error, or the timeout all
-// fail open (inject), so scoping never silently drops the persona.
+// ... except that the flag is now scoped to the parent session, and the only place
+// that session's id appears is the payload on stdin. So the synchronous path is
+// gone: a subagent that read the flag without knowing its session would pick up
+// whichever window switched mode last, which is the confusion the scoping exists to
+// end. Everything still fails open — an unparseable payload, a stdin error, or the
+// timeout all fall through to reading whatever flag is reachable and injecting, so
+// neither the scoping nor the matcher ever silently drops the persona.
 let input = '';
 let done = false;
 
@@ -60,14 +52,22 @@ function finish() {
   let agentType = '';
   try {
     // Strip UTF-8 BOM some shells prepend when piping (breaks JSON.parse)
-    agentType = String(JSON.parse(input.replace(/^\uFEFF/, '')).agent_type || '').trim();
+    const data = JSON.parse(input.replace(/^\uFEFF/, ''));
+    useSession(sessionIdFrom(data));
+    agentType = String(data.agent_type || '').trim();
   } catch (e) {
     // Unparseable payload — fall through and inject to be safe.
   }
-  if (agentType && !matcherRe.test(agentType)) {
+  // Absent flag or off → ponytail isn't active; inject nothing. Read after the
+  // session is known rather than at module load, or it resolves the wrong path.
+  const mode = readMode();
+  if (!mode || mode === 'off') {
     process.exit(0);
   }
-  inject();
+  if (matcherRe && agentType && !matcherRe.test(agentType)) {
+    process.exit(0);
+  }
+  inject(mode);
 }
 
 process.stdin.on('data', chunk => { input += chunk; });

@@ -1,6 +1,17 @@
 #!/usr/bin/env bash
 # CLAUDE_CONFIG_DIR overrides ~/.claude, matching where the hooks write the flag (issue #34)
-flag="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.ponytail-active"
+cfg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+
+# The hooks scope the flag to one session, so this has to know which session it is
+# rendering for, or every window would show whichever one switched mode last.
+# Claude Code hands the statusline payload on stdin; session_id comes out with a
+# regex rather than a JSON parser, to keep this script dependency-free.
+sid=$(cat 2>/dev/null | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([0-9a-fA-F-]\{8,64\}\)".*/\1/p' | head -n1)
+
+# The global flag is the fallback, not the default: it is what a not-yet-upgraded
+# install still has, and setMode deletes it as soon as a session flag is written.
+flag="$cfg/.ponytail-active"
+[ -n "$sid" ] && [ -f "$cfg/modes/$sid/ponytail" ] && flag="$cfg/modes/$sid/ponytail"
 [ -f "$flag" ] || exit 0
 
 mode=$(head -n1 "$flag" | tr -d '[:space:]')
