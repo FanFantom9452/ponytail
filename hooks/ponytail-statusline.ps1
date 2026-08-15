@@ -5,8 +5,12 @@ $ClaudeDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-
 # rendering for, or every window would show whichever one switched mode last.
 # Claude Code hands the statusline payload on stdin; session_id comes out with a
 # regex rather than ConvertFrom-Json, which keeps this a two-line addition.
+# Only when stdin is a pipe. Reading an interactive terminal would block forever,
+# which is how someone running this by hand to check it works would find out.
 $Payload = ""
-try { $Payload = [Console]::In.ReadToEnd() } catch { }
+if ([Console]::IsInputRedirected) {
+    try { $Payload = [Console]::In.ReadToEnd() } catch { }
+}
 
 # The global flag is the fallback, not the default: it is what a not-yet-upgraded
 # install still has, and setMode deletes it as soon as a session flag is written.
