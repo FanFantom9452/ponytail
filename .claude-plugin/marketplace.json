@@ -1,10 +1,10 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
-  "name": "ponytail",
-  "description": "Lazy senior dev mode for AI agents. The best code is the code you never wrote.",
+  "name": "ponytail-per-session",
+  "description": "Lazy senior dev mode for AI agents. Fork of DietrichGebert/ponytail with the mode flag keyed by session instead of shared by the whole machine.",
   "owner": {
-    "name": "Dietrich Gebert",
-    "url": "https://github.com/DietrichGebert"
+    "name": "FanFantom9452",
+    "url": "https://github.com/FanFantom9452"
   },
   "plugins": [
     {
