@@ -133,6 +133,29 @@ assert.equal(fs.existsSync(path.dirname(scoped(oldSid))), false, 'a month-old se
 assert.equal(read(scoped(SID_A)), 'ultra', 'the session doing the sweeping must survive it');
 assert.equal(read(scoped(SID_B)), 'ultra', 'and so must every session touched recently');
 
+// --- the sweep takes our flag and leaves everyone else's ---------------------
+// modes/<session_id>/ is shared: caveman keeps `caveman` there and fankeel keeps
+// `fankeel` and `fankeel.lead`. Removing the directory recursively took their
+// state with ours, which surfaced only as the other plugin looking broken.
+const sharedSid = 'eeeeeeee-0000-0000-0000-000000000000';
+const sharedDir = path.dirname(scoped(sharedSid));
+fs.mkdirSync(sharedDir, { recursive: true });
+fs.writeFileSync(scoped(sharedSid), 'full');
+fs.writeFileSync(path.join(sharedDir, 'fankeel'), 'build\n');
+fs.writeFileSync(path.join(sharedDir, 'fankeel.lead'), 'word=build\n');
+// Last, because writing the files above is itself what bumps the directory's mtime.
+fs.utimesSync(sharedDir, longAgo, longAgo);
+
+r = run('ponytail-session-start.js', { session_id: SID_A, hook_event_name: 'SessionStart' });
+assert.equal(r.status, 0, r.stderr);
+assert.equal(fs.existsSync(scoped(sharedSid)), false, 'our own stale flag must still be swept');
+assert.equal(fs.readFileSync(path.join(sharedDir, 'fankeel'), 'utf8'), 'build\n',
+  "another plugin's flag is not ours to delete");
+assert.equal(fs.existsSync(path.join(sharedDir, 'fankeel.lead')), true,
+  'nor is anything else it keeps beside it');
+assert.equal(fs.existsSync(sharedDir), true,
+  'and the directory stays as long as someone else is still using it');
+
 // --- the flag is never written through a symlink -----------------------------
 // The flag lives in a user-writable directory; following a link there would turn
 // each mode switch into a clobber of whatever it points at.

@@ -118,6 +118,13 @@ function readMode() {
 // One directory per session accumulates forever otherwise. Swept on session start;
 // the current session's own directory is never a candidate, since it was just
 // written and so cannot be older than the cutoff.
+//
+// Only ever our own flag, and the directory only once nothing else is left in it.
+// That directory is shared: caveman keeps `caveman` there and fankeel keeps
+// `fankeel` and `fankeel.lead`, and a recursive remove took their state with ours.
+// Their flags are not ours to tidy, and a plugin that deletes another plugin's
+// state while housekeeping is a bug that only ever surfaces as the other plugin
+// looking broken.
 function pruneSessions(maxAgeMs = 7 * 24 * 60 * 60 * 1000) {
   const root = path.join(stateDir, MODES_DIR);
   let entries;
@@ -132,7 +139,12 @@ function pruneSessions(maxAgeMs = 7 * 24 * 60 * 60 * 1000) {
     const dir = path.join(root, entry.name);
     try {
       if (fs.statSync(dir).mtimeMs >= cutoff) continue;
-      fs.rmSync(dir, { recursive: true, force: true });
+      // The directory's age still decides WHETHER to sweep — a directory another
+      // plugin is still adding to keeps a fresh mtime, and that is the best
+      // evidence available that the session has not been abandoned. What changes
+      // is WHAT gets removed.
+      fs.rmSync(path.join(dir, 'ponytail'), { force: true });
+      if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
     } catch (e) { /* best-effort */ }
   }
 }
